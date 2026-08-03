@@ -1,4 +1,5 @@
 import numpy as np
+import numbers
 from typing import Union, Tuple, Dict, Optional
 from numpy.typing import NDArray
 from numpy import floating, complexfloating
@@ -60,7 +61,7 @@ def get_stft(
         hop = tau // 2
     elif hop <= 1 and type(hop) is not int:
         hop = int(round(tau * hop))
-    elif type(hop) is not int or hop <= 0:
+    elif not isinstance(hop, numbers.Integral) or hop <= 0:
         raise ValueError(
             "hop must be either a positive int or 0 < hop < 1 for proportion of tau!"
         )
@@ -222,7 +223,7 @@ def get_autocoherence(
         tau (int): Window length in samples.
         nfft (int, optional): FFT size; zero padding is applied if nfft > tau.
         hop (int, optional): Hop size between segments.
-        mode (str, optional): 'phi' (default) for C_xi^phi (no weighting), 'P' for C_xi^P (power weights with 'normalization'), 'M' for C_xi^M (raw magnitude weights)
+        mode (str, optional): 'phi' (default) for C_xi^phi (no weighting), 'W' for C_xi^W (power weights with 'normalization'), 'P' for C_xi^P (power weights), 'M' for C_xi^M (magnitude weights)
         win_meth (dict, optional): Windowing method; see get_win() for details.
         N_pd (int, optional): Limits number of phase differences.
         ref_type (str, optional): Phase reference type ('time', 'freq', 'freqs').
@@ -246,7 +247,7 @@ def get_autocoherence(
         hop = tau // 2
     elif hop <= 1 and type(hop) is not int:
         hop = int(round(tau * hop))
-    elif type(hop) is not int or hop <= 0:
+    elif not isinstance(hop, numbers.Integral) or hop <= 0:
         raise ValueError(
             "hop must be either a positive int or 0 < hop < 1 for proportion of tau!"
         )
@@ -326,6 +327,10 @@ def get_autocoherence(
             autocoherence, pd_dict = get_ac_from_stft(
                 stft_0, stft_xi, mode, return_pd=return_pd
             )
+            if mode == "P":
+                # do the same rescaling as the PSD calculation
+                S2 = np.sum(win**2)
+                autocoherence /= (fs * S2)
             
 
         # or we can reference it against the phase of the next frequency in the same window:
@@ -391,7 +396,7 @@ def get_autocoherence(
                 "fs": fs,
                 "mode": mode,
                 "pw": (
-                    True if mode == "P" else False
+                    True if mode == "W" else False
                 ),  # Keep this in for backwards compatibility
             }
         )
@@ -516,7 +521,7 @@ def get_colossogram(
         tau (int): Window length in samples.
         nfft (int, optional): FFT size in samples; implements zero padding if nfft > tau (if 'round', rounds up to next power of 2 >= tau)
         hop (int or float, optional): Hop size in samples or proportion of tau (if < 1)
-        mode (str, optional): 'phi' (default) for C_xi^phi (no weighting), 'P' for C_xi^P (power weights with 'normalization'), 'M' for C_xi^M (raw magnitude weights)
+        mode (str, optional): 'phi' (default) for C_xi^phi (no weighting), 'W' for C_xi^W (power weights with 'normalization'), 'P' for C_xi^P (power weights), 'M' for C_xi^M (magnitude weights)
         win_meth (dict, optional): Windowing method; see get_win() for details
         const_N_pd (bool, optional): Holds the number of phase diffs fixed at the minimum N_pd able to be calculated across all xi (e.g. it's set by the max xi in xis)
         global_xi_max_s (float, optional): instead of the constant N_pd being set by the maximum xi in this xi array, it's set by this value (e.g. if you're comparing across species with different xi_max)
@@ -860,7 +865,7 @@ def get_colossogram(
                 "method_id": method_id,
                 "mode": mode,
                 "pw": (
-                    True if mode == "P" else False
+                    True if mode == "W" else False
                 ),  # Keep this in for backwards compatibility
             }
         )
@@ -877,7 +882,7 @@ def get_welch(
     hop: Union[int, None] = None,
     N_segs: Union[int, None] = None,
     win: Union[str, tuple, NDArray[floating], None] = None,
-    scaling: str = "density",
+    scaling: str = None,
     avg_exp: float = 2,
     realfft: bool = True,
     return_dict: bool = False,
@@ -932,6 +937,8 @@ def get_welch(
         case 2: 
             S1 = np.sum(win)
             S2 = np.sum(win**2)
+            if scaling is None:
+                scaling = 'density'
             match scaling:
                 case 'amplitude':
                     spectrum = np.sqrt(spectrum) / S1
@@ -944,7 +951,10 @@ def get_welch(
                     raise Exception("Scaling must be 'density', 'amplitude', or 'spectrum'!")
         # Handle "magnitude averaging"
         case 1:
-            spectrum /= np.sum(win) # Not exactly physical, but closest option 
+            if scaling is not (None or 'amplitude'):
+                raise ValueError("Only one scaling option ('amplitude' AKA /=sum(win)) available for avg_exp=1!")
+            S1 = np.sum(win)
+            spectrum /= S1 # Not exactly physical, but closest option 
             # (this at least gives same result as exp_avg=2 'amplitude' scaling if all segments have same magnitude)
         
         # Handle other cases (just don't scale at all since it's not physical)
@@ -1013,7 +1023,7 @@ def get_N_xi(
         tuple: (N_xi, N_xi_dict)
             N_xi_dict contains keys "f", "f0_exact", "colossogram_slice", "N_xi", "N_xi_std", "T_xi", "T_xi_std", "A_xi", "A_xi_std", "mse", "is_noise",
             "decay_start_idx", "decayed_idx", "xis_s", "xis_s_fit_crop", "xis_num_cycles_fit_crop", "xis_num_cycles",
-            "fitted_exp_decay", "noise_means", "noise_stds", "noise_floor_bw_factor" and (if bootstrap is enabled) "CIs", "avg_delta_CI", "bs_fits"
+            "fitted_decay", "noise_means", "noise_stds", "noise_floor_bw_factor" and (if bootstrap is enabled) "CIs", "avg_delta_CI", "bs_fits"
 
     """
     # Extract parameters from cgram
@@ -1042,11 +1052,15 @@ def get_N_xi(
     print(f"Initializing fit on {f0_exact:.0f}Hz autocoherence decay...")
 
     # Calculate noise floor and when we've dipped below it
-    is_noise, noise_means, noise_stds = get_is_noise(
-        colossogram,
-        colossogram_slice,
-        noise_floor_bw_factor=noise_floor_bw_factor,
-    )
+    if stop_fit != "frac":
+        is_noise, noise_means, noise_stds = get_is_noise(
+            colossogram,
+            colossogram_slice,
+            noise_floor_bw_factor=noise_floor_bw_factor,
+        )
+    else: # Keep things compatible; we don't use the "noise floor" meth anymore and it's throwing errors
+        is_noise = np.zeros(len(colossogram_slice))
+        noise_means, noise_stds = None, None
 
     # Find where to start the fit as the latest peak in the range defined by xi=[0, decay_start_max_xi]
     decay_start_max_xi_idx = np.argmin(np.abs(xis_s - decay_start_limit_xi_s))
@@ -1261,5 +1275,4 @@ def get_N_xi(
             decay_fit_dict.update(
                 {"CIs": CIs, "avg_delta_CI": avg_delta_CI, "bs_fits": bs_fits}
             )
-
     return N_xi, decay_fit_dict

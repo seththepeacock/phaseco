@@ -10,8 +10,8 @@ std = 10
 wf = np.random.normal(0, std, wf_len)
 
 "Get Colossogram"
-# Set mode (zeta-windowing can be used with mode='phi' as well, but the original motivation is with 'P')
-mode = 'P'
+# Set mode (zeta-windowing can be used with mode='phi' as well, but the original motivation is with 'W')
+mode = 'W'
 # Set values in seconds
 tau_s = 0.1 # 100ms
 hop_s = 0.1 # 100ms (0% overlap for quick computation but typically should do hop somewhere in [0.1*tau, 0.5*tau])

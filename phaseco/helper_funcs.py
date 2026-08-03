@@ -90,13 +90,45 @@ def get_ac_from_stft(stft_0, stft_1, mode, wa=False, return_pd=False):
         # C_xi^phi
         case "phi":
             # Get (X_xi)(X*)
-            xy = stft_1 * np.conj(stft_0)
-            # Normalize xy segments
-            xy_norm = xy / np.abs(xy)
-            # Get average *unit* vector
-            avg_vector = np.mean(xy_norm, axis=0)
+            xy = stft_1 * np.conj(stft_0) 
+            # Normalize xy segments (ignore divide by zero errors as they are handled by using nanmean below)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                xy_norm = xy / np.abs(xy)
+            # This ^ can return NaNs if x or y is zero; in that case, we will assume that phases are completely inaccurate\
+            # ...and ignore them in the mean with nanmean
+            avg_vector = np.nanmean(xy_norm, axis=0) 
+
             # Take vector strength for autocoherence
-            autocoherence = np.abs(avg_vector)
+            autocoherence = np.abs(avg_vector) # Magnitudes are technically ^2, but they're all = 1, so ^2 = ^1
+            
+
+        # For all of the below, there is no division by 0 possibility. and we DO want to include the zeros as zeros.
+        # If the magnitudes are ever 0, then that phase diff pair is naturally weighted as 0
+        # Either it's normalized at the end ("W") in which case any zeros make the initial average lower but the final normalization makes it higher again, so it cancels out as expected
+        # Or the power/mag SHOULD be included, in which case including the zeros correctly brings the overall average magnitude down, just like you would in a normal Welch PSD calc
+        
+        # C_xi^W
+        case "W":
+            # Get (X_xi)(X*)
+            xy = stft_1 * np.conj(stft_0)
+            # Get average vector (no pre-processing on xy)
+            avg_vector = np.mean(xy, 0) # ^2
+            # Optionally do a simple weighted average of the cross-spectral coefficients over segments
+            if wa:
+                avg_weights = np.mean(np.abs(stft_1) * np.abs(stft_0), 0)
+                autocoherence = np.sqrt(avg_vector / avg_weights)
+            
+            else: # The default way is equivalent to the Welch estimate of two-signal coherence with x=wf[:-xi] and y=wf[xi:]
+                Pxx = np.mean(magsq(stft_0), 0) # ^2
+                Pyy = np.mean(magsq(stft_1), 0) # ^2
+                autocoherence = np.sqrt(magsq(avg_vector) / (Pxx * Pyy)) # (^2)^2 / (^2 * ^2)= ^1
+
+        case "P":
+            # The same as "W" but without normalization at all
+            xy = stft_1 * np.conj(stft_0)
+            avg_vector = np.mean(xy, 0)
+            # autocoherence = np.sqrt(magsq(avg_vector)) # This is equivalent to below
+            autocoherence = np.abs(avg_vector) # ^2
 
         # C_xi^M
         case "M":
@@ -104,28 +136,24 @@ def get_ac_from_stft(stft_0, stft_1, mode, wa=False, return_pd=False):
             p1 = np.angle(stft_1)
             p0 = np.angle(stft_0)
             # Assign complex vectors
-            xy = np.abs(stft_0)*np.exp(1j*(p1-p0))
+            xy = np.sqrt(np.abs(stft_0) * np.abs(stft_1))*np.exp(1j*(p1-p0)) # ^1
             # Get avg vector
             avg_vector = np.mean(xy, axis=0)
-            # Take magnitude for autocoherence
-            autocoherence = np.abs(avg_vector)
+            # Take magnitude squared for autocoherence
+            autocoherence = np.abs(avg_vector)**2 # ^2
+        
+        case "M2":
+            # Get each set of phases
+            p1 = np.angle(stft_1)
+            p0 = np.angle(stft_0)
+            # Assign complex vectors
+            xy = np.abs(stft_0)*np.exp(1j*(p1-p0)) # ^1
+            # Get avg vector
+            avg_vector = np.mean(xy, axis=0)
+            # Take magnitude squared for autocoherence
+            autocoherence = np.abs(avg_vector)**2 # ^2
 
 
-        # C_xi^P
-        case "P":
-            # Get (X_xi)(X*)
-            xy = stft_1 * np.conj(stft_0)
-            # Get average vector (no pre-processing on xy)
-            avg_vector = np.mean(xy, 0)
-            # Optionally do a simple weighted average of the cross-spectral coefficients over segments
-            if wa:
-                avg_weights = np.mean(np.abs(stft_1) * np.abs(stft_0), 0)
-                autocoherence = np.sqrt(avg_vector / avg_weights)
-            # This is equivalent to the Welch estimate of two-signal coherence with x=wf[:-xi] and y = [xi:]
-            else:
-                Pxx = np.mean(magsq(stft_0), 0)
-                Pyy = np.mean(magsq(stft_1), 0)
-                autocoherence = np.sqrt(magsq(avg_vector) / (Pxx * Pyy))
 
     # Add various phase diff metrics (if requested)
     if return_pd:
@@ -142,8 +170,8 @@ def get_ac_from_stft(stft_0, stft_1, mode, wa=False, return_pd=False):
 
 # This is more efficient for very low hops and small amounts of f0
 def get_nbacf_cgram(wf, fs, xis, f0s, win, mode):
-    if mode == "M":
-        raise RuntimeError("NBACF approach hasn't been implemented with mode=='M'.")
+    if mode in ["M", "P"]:
+        raise RuntimeError(f"NBACF approach hasn't been implemented with mode=='{mode}'.")
     colossogram = np.empty((len(xis), len(f0s)))
     for f_idx, f0_exact in enumerate(tqdm(f0s)):
         omega_0_norm = f0_exact * 2 * np.pi / fs
@@ -170,16 +198,22 @@ def get_nbacf_cgram(wf, fs, xis, f0s, win, mode):
         num_terms = N - lags_abs  # number of terms in each ACF calculation
 
         # We normalize *after* if the power weights were kept in the average
-        if mode == "P":
-            # Construct variance array for exact correspondence with C_xi^P calculation
+        if mode == "W":
+            # Construct variance array for exact correspondence with C_xi^W calculation
             var_xi = np.empty(len(lags))
             for k, lag_abs in enumerate(lags_abs):
+                # if lag_abs == 0:
+                #     var_xi[k] = np.var(wf_filtered)
+                # else:
+                #     var_xi[k] = np.sqrt(
+                #         np.var(wf_filtered[lag_abs:]) * np.var(wf_filtered[:-lag_abs])
+                #     ) # I think this is actually slightly different than C_xi^W calculation because wf_filtered is complex; 
+                #         # variance is E[|z|^2]-|E[z]|^2, so if E[z]=0, then we get the same as C_xi^W (which it should be) but if it's not, it's very slightly different.
+                # This is actually equivalent to C_xi^W (doesn't have much of an effect)
                 if lag_abs == 0:
-                    var_xi[k] = np.var(wf_filtered)
+                    var_xi[k] = np.mean(magsq(wf_filtered))
                 else:
-                    var_xi[k] = np.sqrt(
-                        np.var(wf_filtered[lag_abs:]) * np.var(wf_filtered[:-lag_abs])
-                    )
+                    var_xi[k] = np.sqrt(np.mean(magsq(wf_filtered[lag_abs:]))*np.mean(magsq(wf_filtered[:-lag_abs])))
 
             colossogram[:, f_idx] = np.abs(acf) / (num_terms * var_xi)
 
@@ -192,8 +226,8 @@ def get_nbacf_cgram(wf, fs, xis, f0s, win, mode):
 
 # One-by-one for rho windowing
 def get_nbacf_ac(wf, fs, xi, f0, win, mode):
-    if mode == "M":
-        raise RuntimeError("NBACF approach hasn't been implemented with mode=='M'.")
+    if mode in ["M", "P"]:
+        raise RuntimeError(f"NBACF approach hasn't been implemented with mode=='{mode}'.")
     if xi <= 0:
         raise ValueError("xi must be strictly positive")
     omega_0_norm = f0 * 2 * np.pi / fs
@@ -216,8 +250,8 @@ def get_nbacf_ac(wf, fs, xi, f0, win, mode):
     num_terms = N - xi  # number of terms in each ACF calculation
 
     # We normalize *after* if the power weights were kept in the average
-    if mode == "P":
-        # Construct variance array for exact correspondence with C_xi^P calculation
+    if mode == "W":
+        # Construct variance array for exact correspondence with C_xi^W calculation
         var_xi = np.sqrt(np.var(wf_filtered[xi:]) * np.var(wf_filtered[:-xi]))
         ac = np.abs(acf) / (num_terms * var_xi)
 
@@ -540,7 +574,7 @@ def get_tau_zetas(tau_max, xis, zeta, win_type):
 
 
 def get_exp_spur_coh(tau, xi, win):
-    """Returns the expected spurious coherence (power weighted C_xi^P) for this window at this xi value
+    """Returns the expected spurious coherence (power weighted C_xi^W) for this window at this xi value
 
     Parameters
     ------------
@@ -587,7 +621,7 @@ def get_win_meth_str(win_meth, latex=False):
                 )
             win_meth_str = rf"$\rho={rho}$" if latex else rf"rho={rho}"
             if "win_type" in win_meth.keys():
-                win_meth_str += rf", {win_meth['win_type'].capitalize()}"
+                win_meth_str += rf", {win_meth['win_type']}"
             if "snapping_rhortle" in win_meth.keys():
                 win_meth_str += rf", SR={win_meth["snapping_rhortle"]}"
         case "zeta":
@@ -599,9 +633,9 @@ def get_win_meth_str(win_meth, latex=False):
                     "if doing zeta windowing, win_meth must have keys ['zeta'] and ['win_type']!"
                 )
             win_meth_str = (
-                rf"$\zeta={zeta}$, {win_type.capitalize()}"
+                rf"$\zeta={zeta}$, {win_type}"
                 if latex
-                else rf"zeta={zeta}, {win_type.capitalize()}"
+                else rf"zeta={zeta}, {win_type}"
             )
         case "static":
             try:
@@ -610,7 +644,7 @@ def get_win_meth_str(win_meth, latex=False):
                 raise ValueError(
                     "if doing static windowing, win_meth must have key ['win_type']!"
                 )
-            win_meth_str = rf"Static {win_type.capitalize()}"
+            win_meth_str = rf"Static {win_type}"
 
     return win_meth_str
 
@@ -628,10 +662,12 @@ def get_N_pd_str(const_N_pd, N_pd_min, N_pd_max):
 
 def get_mode_str(mode):
     match mode:
-        case 'phi':
+        case "phi":
             return r"$C_\xi^\phi$"
-        case 'P':
+        case "P":
             return r"$C_\xi^P$"
-        case 'M':
+        case "W":
+            return r"$C_\xi^W$"
+        case "M":
             return r"$C_\xi^M$"
         

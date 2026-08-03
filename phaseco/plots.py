@@ -13,6 +13,7 @@ def plot_colossogram(
     cgram: dict,
     cmap: Optional[str] = "magma",
     vmax: Optional[float] = 1.0,
+    include_cbar: Optional[bool] = True,
     return_cbar: Optional[bool] = False,
 ) -> Optional[Colorbar]:
     """
@@ -48,23 +49,27 @@ def plot_colossogram(
     heatmap = plt.pcolormesh(
         xx, yy, colossogram, vmin=vmin, vmax=vmax, cmap=cmap, shading="nearest"
     )
-
-    # get and set label for cbar
-    match mode:
-        case 'P':
-            cbar_label = r"$C_\xi^P$"
-        case 'M':
-            cbar_label = r"$C_\xi^M$"
-        case 'phi':
-            cbar_label = r"$C_\xi^\phi$"
-    cbar = plt.colorbar(heatmap)
-    cbar.set_label(cbar_label, labelpad=30)
-
+    
     # set axes labels and titles
     plt.xlabel(rf"$\xi$ [ms]")
     plt.ylabel("Frequency [kHz]")
-    if return_cbar:
-        return cbar
+
+    if include_cbar:
+        # get and set label for cbar
+        match mode:
+            case 'W':
+                cbar_label = r"$C_\xi^W$"
+            case 'P':
+                cbar_label = r"$C_\xi^P$"
+            case 'M':
+                cbar_label = r"$C_\xi^M$"
+            case 'phi':
+                cbar_label = r"$C_\xi^\phi$"
+        cbar = plt.colorbar(heatmap)
+        cbar.set_label(cbar_label, labelpad=30)
+
+        if return_cbar:
+            return cbar
 
 
 def plot_N_xi_fit(
@@ -283,6 +288,8 @@ def plot_N_xi_fit(
     # Finish plot
     plt.xlabel(xlabel)
     match N_xi_dict['mode']:
+        case 'W':
+            ylabel = r"$C_\xi^W"
         case 'P':
             ylabel = r"$C_\xi^P$"
         case 'M':

@@ -76,7 +76,7 @@ def plot_N_xi_fit(
     N_xi_dict: dict,
     color: Optional[str] = "#7E051F",
     xaxis_units: Optional[str] = "sec",
-    plot_noise_floor: Optional[bool] = True,
+    plot_noise_floor: Optional[bool] = False,
     noise_bin: Optional[Union[float, None]] = None,
     colossogram=None,
     lw_fit=3,
@@ -205,6 +205,7 @@ def plot_N_xi_fit(
         )
     else:
         # First plot the bit below the noise floor
+
         plt.scatter(
             x[is_noise],
             colossogram_slice[is_noise],

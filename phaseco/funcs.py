@@ -1059,7 +1059,7 @@ def get_N_xi(
             noise_floor_bw_factor=noise_floor_bw_factor,
         )
     else: # Keep things compatible; we don't use the "noise floor" meth anymore and it's throwing errors
-        is_noise = np.zeros(len(colossogram_slice))
+        is_noise = np.zeros(len(colossogram_slice), dtype=int)
         noise_means, noise_stds = None, None
 
     # Find where to start the fit as the latest peak in the range defined by xi=[0, decay_start_max_xi]

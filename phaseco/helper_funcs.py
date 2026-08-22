@@ -368,6 +368,7 @@ def get_is_noise(colossogram, colossogram_slice, noise_floor_bw_factor=1):
     noise_floor = noise_means + noise_floor_bw_factor * noise_stds
     is_noise = colossogram_slice <= noise_floor
 
+
     return is_noise, noise_means, noise_stds
 
 

@@ -57,14 +57,10 @@ Using the phase estimates, we will quantify the consistency of each frequency co
 xi_s = 0.02 # 20ms
 xi = int(round(xi_s*fs)) # Convert to samples
 ```
-Determine whether to use 'power-weights'. `pw=False` uses only phases from the STFT while `True` uses magnitude as well by weighting each instance of phase evolution by the product of magnitudes in each segment and its $\xi$-advanced partner.
-```python
-pw = False 
-```
 
 Calculate the autocoherence for a single reference time $\xi$:
 ```python
-f, ac = pc.get_autocoherence(wf, fs, xi, pw, tau, hop=hop) # Frequency array, autocoherence array 
+f, ac = pc.get_autocoherence(wf, fs, xi, tau, hop=hop) # Frequency array, autocoherence array 
 ```
 
 We can also calculate how the autocoherence decays over increasing reference time $\xi$. Set the array of these reference times by determining the min, max, and grid spacing (in seconds).
@@ -84,7 +80,7 @@ win_meth = {"method": "rho", "win_type": "flattop", "rho": 1.0}
 ```
 We can then calculate a "colossogram" (from coherence-loss-o-gram) to track how the autocoherence decays as a function of $\xi$ for all frequency components.
 ```python
-cgram_dict = pc.get_colossogram(wf, fs, xis, pw, tau, hop=hop, win_meth=win_meth) 
+cgram_dict = pc.get_colossogram(wf, fs, xis, tau, hop=hop, win_meth=win_meth) 
 ```
 This dictionary contains the $\xi$ array, frequency array, and autocoherence values themselves:
 ```python
@@ -120,7 +116,7 @@ plt.show()
 - **`'rho'`** — Dynamically increases the standard deviation $\sigma$ of a (truncated) Gaussian window $w_\xi[n]$ with $\xi$ so the spurious expected autocoherence for white noise (due to shared samples between a window and its $\xi$-advanced partner) remains low. The final window used is $w[n]=w_\xi[n] \cdot w_0[n]$ where $w_0[n]$ is the fixed "asymptotic window" determined by `win_type`. 
     - Specifically, $\sigma$ is set such that the Gaussian's full width half maximum (FWHM) is `rho * xi`. 
     - Both $w_\xi[n]$ and $w_0[n]$ have fixed length $\tau$.
-- **`'zeta'`** — Dynamically sets window length so the (power-weighted) expected autocoherence for white noise remains fixed at `zeta`. Once the reference time $\xi$ is large enough that dynamically chosen window length would exceed the originally chosen $\tau$ parameter, it remains fixed at that $\tau$ for all larger $\xi$. 
+- **`'zeta'`** — Dynamically sets window length so the (power-weighted; i.e., mode="W") expected autocoherence for white noise remains fixed at `zeta`. Once the reference time $\xi$ is large enough that dynamically chosen window length would exceed the originally chosen $\tau$ parameter, it remains fixed at that $\tau$ for all larger $\xi$. 
 
 ## Implementing windowing methods
 The `win_meth` dictionary defines **dynamic windowing methods** used in several phaseco functions.

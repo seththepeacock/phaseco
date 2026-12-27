@@ -74,7 +74,7 @@ def get_avg_abs_pd(pds, f, fs, xi, tau):
     # Subtract expected phase diff (if xi=tau then this is just 0)
     if xi!=tau:
         pds -= 2*np.pi*f*xi/fs
-    # Wrap the phases into the range [-pi, pi]
+    # Wrap the phases into the range [-pi, pi)
     pds = (pds + np.pi) % (2 * np.pi) - np.pi
     # get <|phase diffs|> (note we're taking mean w.r.t. PD axis 0, not frequency axis)
     return np.mean(np.abs(pds), 0)
